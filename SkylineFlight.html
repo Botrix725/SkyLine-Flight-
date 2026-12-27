@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Skyline Flight · Free Roam</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#0c1d34;color:#f4f8ff;font-family:Segoe UI,system-ui,sans-serif}#canvas{width:100%;height:100%;display:block}.hud{position:absolute;inset:0;padding:20px;display:flex;flex-direction:column;justify-content:space-between;pointer-events:none}.top,.bottom{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.bottom{align-items:flex-end}.brand{font-weight:800;letter-spacing:.09em;font-size:20px;text-shadow:0 2px 12px #000}.sub{font-size:11px;color:#cbdbe9;font-weight:500;letter-spacing:.2em}.stats{display:flex;gap:20px;padding:10px 17px;background:#091724e8;border:1px solid #b9cbe336;border-radius:11px}.stat{min-width:65px;text-align:center}.stat span{display:block;color:#9fb7ce;font-size:10px;letter-spacing:.12em}.stat b{display:block;font-size:22px;font-variant-numeric:tabular-nums}.controls{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;pointer-events:auto;max-width:330px}button{border:1px solid #7696b36b;color:#eff6ff;background:#132638;border-radius:8px;padding:10px 13px;cursor:pointer;font:600 13px Segoe UI,system-ui,sans-serif}button:hover{background:#264761}button:focus-visible{outline:2px solid #ffe0aa}.primary{background:#7ee7d3;border-color:#7ee7d3;color:#102d35;font-size:16px;font-weight:800;padding:14px 27px}.primary:hover{background:#c1fff1}.panel{background:#091724e8;border:1px solid #b3c6d74d;border-radius:11px;padding:12px 15px;font-size:12px;line-height:1.65;max-width:340px}.status{color:#8cebd2;font-weight:700}.warn{color:#ffca91;font-weight:700}.toggles{display:flex;flex-wrap:wrap;gap:8px;margin-top:5px;pointer-events:auto}.toggles label{white-space:nowrap}.telemetry{font-variant-numeric:tabular-nums}.overlay{position:absolute;inset:0;display:grid;place-items:center;background:#09172455;pointer-events:none}.overlay.hidden{display:none}.sheet{pointer-events:auto;text-align:center;max-width:480px;margin:18px;padding:31px 35px;background:#101c2def;border:1px solid #e0dced55;border-radius:21px;box-shadow:0 22px 95px #0009}.sheet h1{font-size:clamp(39px,6vw,62px);line-height:1;letter-spacing:-.055em;margin:12px 0 14px}.eyebrow{color:#9de5d3;font-size:11px;letter-spacing:.22em;font-weight:700}.sheet p{color:#c2d0dd;line-height:1.55;margin:16px 0 24px}.sheet small{display:block;margin-top:13px;color:#9db2c5}.mapbox{background:#091724e8;border:1px solid #b3c6d74d;border-radius:12px;padding:7px;max-width:194px}.mapbox canvas{display:block;width:160px;height:160px;border-radius:7px}.mapbox .caption{font-size:11px;color:#d9e5ef;padding:4px 4px 0;text-align:center}.toast{position:absolute;top:27%;left:50%;transform:translateX(-50%);font-size:clamp(18px,3.2vw,32px);font-weight:800;text-align:center;text-shadow:0 2px 10px #000;pointer-events:none}.toast:empty{display:none}@media(max-width:850px){.hud{padding:10px}.brand{display:none}.stats{gap:8px;padding:8px}.stat{min-width:54px}.stat b{font-size:17px}.controls{max-width:220px}.controls button{padding:7px 8px}.mapbox canvas{width:125px;height:125px}.panel{max-width:230px;font-size:11px}}
+.portrow{display:flex;align-items:center;gap:7px;margin-top:8px;pointer-events:auto}.portrow[hidden]{display:none}.portrow select{background:#132638;color:#eff6ff;border:1px solid #7696b36b;border-radius:6px;padding:5px;max-width:160px}.portrow button{padding:5px 8px;font-size:11px}.portrow label{white-space:nowrap}</style>
+<canvas id="canvas"></canvas>
+<div class="hud">
+ <div class="top"><div class="brand">SKYLINE FLIGHT<div class="sub">Free roam</div></div>
+ <div class="stats"><div class="stat"><span>ALTITUDE</span><b id="alt">12 m</b></div><div class="stat"><span>AIRSPEED</span><b id="speed">70 m/s</b></div><div class="stat"><span>HEADING</span><b id="hdg">N</b></div></div>
+ <div class="controls"><button id="connect">Connect ESP32</button><button id="cal">Center</button><button id="full">Fullscreen</button><button id="pause">Pause</button><button id="reset">Reset position</button></div></div>
+ <div class="bottom"><div class="panel"><div id="status" class="status">Keyboard ready · ESP32 offline</div><div class="portrow" id="portrow" hidden><label for="comport">USB port</label><select id="comport"><option value="AUTO">Auto detect</option></select><button id="scanports" type="button">Refresh</button></div><div id="telemetry" class="telemetry">BANK 0° · PITCH 0°</div><div>WASD / arrows · C center · R reset</div><div class="toggles"><label><input type="checkbox" id="swap"> Swap axes</label><label><input type="checkbox" id="invx"> Reverse roll</label><label><input type="checkbox" id="invy"> Reverse pitch</label></div></div>
+ <div class="mapbox"><canvas id="map" width="160" height="160"></canvas><div class="caption" id="guide">Choose any junction</div></div></div>
+</div>
+<div class="toast" id="toast"></div><div class="overlay" id="overlay"><div class="sheet"><div class="eyebrow">ESP32 + MPU6050</div><h1 id="headline">Skyline Flight</h1><p id="desc">Explore an open city grid. Tilt left or right to steer through any road junction, and tilt up or down to change altitude. No timer, no points.</p><button class="primary" id="start">Start free roam</button><small>USB motion controller or keyboard</small></div></div>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),canvas=$('canvas'),ctx=canvas.getContext('2d'),map=$('map'),mc=map.getContext('2d');
+const clamp=(n,a,b)=>Math.max(a,Math.min(b,n)),lerp=(a,b,t)=>a+(b-a)*t,wrap=n=>Math.atan2(Math.sin(n),Math.cos(n)),TAU=2*Math.PI;
+const GRID=116,ROAD=23,CRUISE=70,CAM_DIST=22;
+const colors=['#c7a478','#c9c1a6','#5984ac','#b76e59','#aab1bb','#d2b38e','#7d95a6'];
+let W,H,F,px=0,py=12,pz=0,heading=0,bank=0,pitch=0,camX=0,camY=17,camZ=-CAM_DIST,camYaw=0,camRoll=0,camCos=1,camSin=0,blocked=false,state='menu';
+let toastTimer=0,prev=performance.now(),signalHold=false,keys=new Set();
+const localBridge=location.protocol==='http:'&&location.hostname==='127.0.0.1';let bridgeToken=0,bridgeSeq=-1,bridgePort=null,portBusy=false;
+let raw=[0,0],zero=[0,0],hasZero=false,lastPacket=0,lastActivity=0,liveSince=0,serialNotice='',port=null,reader=null,connected=false,connecting=false,wantConnection=false,selectedPort=null,reconnectTimer=0,everLive=false;
+for(const id of ['swap','invx','invy']){try{const v=localStorage.getItem('skyline.'+id);$(id).checked=v===null?id==='swap':v==='true'}catch{if(id==='swap')$(id).checked=true}$(id).addEventListener('change',()=>{try{localStorage.setItem('skyline.'+id,String($(id).checked))}catch{}})}
+function rnd(n){let v=Math.sin(n*78.233+17.23)*43758.5453;return v-Math.floor(v)}
+function resize(){let d=Math.min(devicePixelRatio||1,1.25);W=innerWidth;H=innerHeight;canvas.width=W*d;canvas.height=H*d;ctx.setTransform(d,0,0,d,0,0);F=H*.93}
+addEventListener('resize',resize);resize();
+function shade(hex,f){let n=parseInt(hex.slice(1),16);return 'rgb('+[n>>16,n>>8&255,n&255].map(c=>Math.round(clamp(c*f,0,255))).join(',')+')'}
+function view(p){let x=p[0]-camX,z=p[2]-camZ;return[x*camCos-z*camSin,p[1]-camY,x*camSin+z*camCos]}
+function project(p){let x=p[0]*F/p[2],y=-p[1]*F/p[2],c=Math.cos(camRoll),s=Math.sin(camRoll);return[W/2+x*c-y*s,H*.46+x*s+y*c]}
+function clip(a){let out=[];for(let i=0;i<a.length;i++){let p=a[i],q=a[(i+1)%a.length],pi=p[2]>=1.5,qi=q[2]>=1.5;if(pi)out.push(p);if(pi!==qi){let t=(1.5-p[2])/(q[2]-p[2]);out.push([lerp(p[0],q[0],t),lerp(p[1],q[1],t),1.5])}}return out}
+function polygon(points,col){let a=clip(points.map(view));if(a.length<3)return false;let q=a.map(project);if(q.every(p=>p[0]<0)||q.every(p=>p[0]>W)||q.every(p=>p[1]<0)||q.every(p=>p[1]>H))return false;ctx.beginPath();q.forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));ctx.closePath();ctx.fillStyle=col;ctx.fill();return true}
+function ground(x1,z1,x2,z2,y,c){return polygon([[x1,y,z1],[x2,y,z1],[x2,y,z2],[x1,y,z2]],c)}
+function block(ix,iz){
+ let id=ix*137.71+iz*83.17,baseX=ix*GRID,baseZ=iz*GRID,a=ROAD+4,b=GRID-ROAD-4,park=rnd(id+4)<.12;
+ let buildings=[];
+ if(!park){
+ let h=23+rnd(id+5)*68,split=rnd(id+10)>.67;
+ if(split){let m=(a+b)/2;buildings.push({x1:baseX+a,x2:baseX+m-3,z1:baseZ+a,z2:baseZ+b,h,id:id+8},{x1:baseX+m+3,x2:baseX+b,z1:baseZ+a,z2:baseZ+b,h:30+rnd(id+19)*58,id:id+25})}
+ else{let m=2+rnd(id+2)*5;buildings.push({x1:baseX+a+m,x2:baseX+b-m,z1:baseZ+a+m,z2:baseZ+b-m,h,id})}
+ }return{ix,iz,id,baseX,baseZ,park,buildings};
+}
+function hit(x,y,z){let b=block(Math.floor(x/GRID),Math.floor(z/GRID));return b.buildings.some(v=>x>v.x1-1.5&&x<v.x2+1.5&&z>v.z1-1.5&&z<v.z2+1.5&&y<v.h+1.2)}
+function building(b){
+ let {x1,x2,z1,z2,h,id}=b,c=colors[Math.floor(rnd(id+1)*colors.length)],center=view([(x1+x2)/2,h/2,(z1+z2)/2]),dist=Math.hypot((x1+x2)/2-camX,(z1+z2)/2-camZ);
+ function face(axis,fixed,a,b,light){
+  let front=axis==='z',p=(u,y)=>front?[u,y,fixed]:[fixed,y,u];
+  if(!polygon([p(a,0),p(b,0),p(b,h),p(a,h)],shade(c,light)))return;
+  if(dist>370)return;
+  let rows=Math.floor(h/4.8),cols=Math.max(1,Math.floor((b-a)/5.6)),width=(b-a)/cols*.61;
+  let stride=dist>225?2:1;
+  for(let j=0;j<rows;j+=stride){let y=2.5+j*4.8;if(y+2.4>h)continue;for(let i=0;i<cols;i+=stride){
+    let q=a+1+i*(b-a)/cols;if(q+width>b)continue;let k=rnd(id*97+j*23+i*11),wc=k>.55?'#fff0b5':k>.30?'#d0e0e8':'#24364d';
+    polygon([p(q,y),p(q+width,y),p(q+width,y+2.4),p(q,y+2.4)],wc)
+  }}
+ }
+ if(camZ<z1)face('z',z1,x1,x2,.89);else if(camZ>z2)face('z',z2,x1,x2,.75);
+ if(camX<x1)face('x',x1,z1,z2,1.08);else if(camX>x2)face('x',x2,z1,z2,.93);
+ if(camY>h){ground(x1,z1,x2,z2,h,shade(c,1.22));ground(x1+2,z1+2,x2-2,z2-2,h+.1,shade(c,.72));}
+}
+function plane(){
+ // Orange-and-white aerobatic sport plane with a rounded fuselage and swept wings.
+ let faces=[],r=bank*.82,p=pitch*.34,cr=Math.cos(r),sr=Math.sin(r),cp=Math.cos(p),sp=Math.sin(p),cy=Math.cos(heading),sy=Math.sin(heading);
+ function world(v){let [x,y,z]=v,X=x*cr+y*sr,Y=-x*sr+y*cr,yy=Y*cp+z*sp,Z=z*cp-Y*sp;return[px+X*cy+Z*sy,py+yy,pz-X*sy+Z*cy]}
+ function face(v,col){let pts=v.map(world);faces.push({pts,col,depth:pts.reduce((n,u)=>n+view(u)[2],0)/pts.length})}
+ function shell(rings,palette,n=12){
+  const point=(q,j)=>[q[1]*Math.sin(j*TAU/n),q[3]+q[2]*Math.cos(j*TAU/n),q[0]];
+  for(let i=0;i<rings.length-1;i++)for(let j=0;j<n;j++){
+   let a=(j+.5)*TAU/n,top=Math.cos(a),side=Math.sin(a);
+   face([point(rings[i],j),point(rings[i],j+1),point(rings[i+1],j+1),point(rings[i+1],j)],palette(i,top,side));
+  }
+ }
+ const white='#fff7e7',orange='#ff7a20',orangeDark='#d95212',charcoal='#213645';
+ // Tapered airfoil sections, with painted tips and contrasting ailerons.
+ function wing(sign,sections){
+  const p=(q,back,lower)=>[sign*q[0],q[3]+(lower?-q[4]:q[4]),back?q[2]:q[1]];
+  for(let i=0;i<sections.length-1;i++){
+   let a=sections[i],b=sections[i+1],c=i===sections.length-2?orange:white;
+   face([p(a,0,0),p(b,0,0),p(b,1,0),p(a,1,0)],c);
+   face([p(a,0,1),p(a,1,1),p(b,1,1),p(b,0,1)],i===sections.length-2?'#b9430c':'#b7c4cb');
+   face([p(a,0,0),p(a,0,1),p(b,0,1),p(b,0,0)],i===sections.length-2?'#dc5410':'#e0e8e7');
+   face([p(a,1,0),p(b,1,0),p(b,1,1),p(a,1,1)],'#9babb2');
+  }
+  let q=sections[sections.length-1];face([p(q,0,0),p(q,0,1),p(q,1,1),p(q,1,0)],orangeDark);
+ }
+ for(let sign of [-1,1]){
+  wing(sign,[[.35,1.0,-.95,-.13,.09],[1.2,.78,-.98,-.07,.09],[2.55,.34,-.95,.08,.055],[3.48,-.06,-.78,.19,.035]]);
+  wing(sign,[[.12,-1.60,-2.8,.16,.055],[.85,-1.93,-2.78,.2,.04],[1.52,-2.19,-2.74,.25,.025]]);
+  // Thin dark orange leading accent near the wingtip.
+  face([[sign*2.35,.15,.39],[sign*2.55,.145,.34],[sign*2.55,.145,-.94],[sign*2.35,.15,-.94]],'#e85d16');
+ }
+ // Smoothly faceted white fuselage, orange cowling and upper racing stripe.
+ shell([[-3.05,.025,.035,.14],[-2.56,.13,.14,.13],[-1.55,.29,.27,.02],[-.38,.48,.43,.01],[.83,.52,.48,.015],[1.47,.46,.42,0],[1.89,.32,.3,0],[2.1,.20,.19,0]],
+  (i,t,x)=>{let c=i>=5?orange:t>.46?orange:t<-.55?'#aab9c1':white;return shade(c,.87+.15*t-.06*x)});
+ // Closed, glossy cockpit canopy with a light blue reflection.
+ shell([[-.86,.03,.03,.35],[-.52,.30,.24,.44],[.15,.37,.43,.42],[.72,.32,.32,.4],[1.03,.07,.07,.38]],
+  (i,t,x)=>t<-.05?'#233b49':shade('#357a97',.77+.38*t-.20*x),12);
+ // Swept vertical tail and white rudder stripe.
+ for(let sign of [-1,1]){
+  face([[sign*.055,.16,-1.58],[sign*.065,1.48,-2.43],[sign*.055,1.40,-2.88],[sign*.055,.17,-3.02]],orange);
+  face([[sign*.067,.98,-2.16],[sign*.068,1.17,-2.28],[sign*.068,1.12,-2.91],[sign*.067,.93,-2.94]],white);
+ }
+ face([[-.055,1.48,-2.43],[.065,1.48,-2.43],[.055,1.40,-2.88],[-.055,1.40,-2.88]],'#ffb05e');
+ // Dark propeller hub and spinning, slim prop blades.
+ shell([[2.08,.18,.18,0],[2.30,.13,.13,0],[2.44,.015,.015,0]],(i,t,x)=>shade(charcoal,1.04+.22*t-.12*x),10);
+ const spin=performance.now()*.027;
+ for(let i=0;i<2;i++){
+  let a=spin+i*Math.PI,point=(rad,wide)=>[Math.sin(a)*rad+Math.cos(a)*wide,Math.cos(a)*rad-Math.sin(a)*wide,2.27];
+  face([point(.1,-.07),point(1.13,-.085),point(1.22,.02),point(.20,.09)],'#192c39');
+  face([point(1.04,-.08),point(1.13,-.085),point(1.22,.02),point(1.04,.04)],'#ffc161');
+ }
+ faces.sort((a,b)=>b.depth-a.depth);for(let f of faces)polygon(f.pts,f.col)
+}
+function render(){
+ let sky=ctx.createLinearGradient(0,0,0,H);sky.addColorStop(0,'#243f9a');sky.addColorStop(.31,'#7375cf');sky.addColorStop(.49,'#e9a0bb');sky.addColorStop(.70,'#ffd6a6');sky.addColorStop(1,'#e1b2a0');ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+ ctx.fillStyle='#ffe4ad';ctx.beginPath();ctx.arc(W*.78,H*.38,Math.min(W,H)*.056,0,TAU);ctx.fill();
+ ground(camX-1500,camZ-1500,camX+1500,camZ+1500,-.2,'#1b2433');
+ let gx=Math.floor(px/GRID),gz=Math.floor(pz/GRID),blocks=[],towers=[];
+ for(let iz=gz-5;iz<=gz+5;iz++)for(let ix=gx-5;ix<=gx+5;ix++){
+  let bx=(ix+.5)*GRID,bz=(iz+.5)*GRID,v=view([bx,0,bz]);if(v[2]<-GRID||v[2]>670||Math.abs(v[0])>Math.max(150,v[2]*1.45+GRID))continue;
+  let b=block(ix,iz);b.depth=v[2];blocks.push(b);for(let t of b.buildings){t.depth=view([(t.x1+t.x2)/2,0,(t.z1+t.z2)/2])[2];towers.push(t)}
+ }
+ blocks.sort((a,b)=>b.depth-a.depth);
+ for(let b of blocks){let x=b.baseX,z=b.baseZ;ground(x+ROAD,z+ROAD,x+GRID-ROAD,z+GRID-ROAD,.08,'#b9c0c8');ground(x+ROAD+3,z+ROAD+3,x+GRID-ROAD-3,z+GRID-ROAD-3,.12,b.park?'#4f947b':'#788c99');if(b.park){ground(x+ROAD+7,z+ROAD+7,x+GRID-ROAD-7,z+GRID-ROAD-7,.16,'#77a88a');ground(x+55,z+ROAD+7,x+60,z+GRID-ROAD-7,.18,'#d2c9b2');ground(x+ROAD+7,z+55,x+GRID-ROAD-7,z+60,.18,'#d2c9b2')}
+  if(b.depth<325){for(let t=ROAD+8;t<GRID-ROAD-5;t+=14){ground(x-.4,z+t,x+.4,z+t+6,.09,'#edc45e');ground(x+t,z-.4,x+t+6,z+.4,.09,'#edc45e')}
+   for(let j=-3;j<=3;j++){let q=j*5.2;ground(x+q,z+ROAD-4,x+q+2.3,z+ROAD-1,.09,'#d0d7de');ground(x+ROAD-4,z+q,x+ROAD-1,z+q+2.3,.09,'#d0d7de')}
+   ground(x-ROAD+.6,z+ROAD,x-ROAD+.85,z+GRID-ROAD,.07,'#8995a5');ground(x+ROAD-.85,z+ROAD,x+ROAD-.6,z+GRID-ROAD,.07,'#8995a5');ground(x+ROAD,z-ROAD+.6,x+GRID-ROAD,z-ROAD+.85,.07,'#8995a5');ground(x+ROAD,z+ROAD-.85,x+GRID-ROAD,z+ROAD-.6,.07,'#8995a5');
+  }
+ }
+ towers.sort((a,b)=>b.depth-a.depth);for(let b of towers)building(b);
+ plane();
+}
+function drawMap(){let n=160,mid=n/2,scale=.38;mc.clearRect(0,0,n,n);mc.fillStyle='#263549';mc.fillRect(0,0,n,n);let gx=Math.floor(px/GRID),gz=Math.floor(pz/GRID);
+ for(let iz=gz-2;iz<=gz+2;iz++)for(let ix=gx-2;ix<=gx+2;ix++){let b=block(ix,iz),x=mid+(b.baseX-px+ROAD)*scale,y=mid-(b.baseZ-pz+GRID-ROAD)*scale;mc.fillStyle=b.park?'#4e8c76':'#677a8c';mc.fillRect(x,y,(GRID-ROAD*2)*scale,(GRID-ROAD*2)*scale);mc.fillStyle='#a5b1b9';for(let t of b.buildings)mc.fillRect(mid+(t.x1-px)*scale,mid-(t.z2-pz)*scale,(t.x2-t.x1)*scale,(t.z2-t.z1)*scale)}
+ mc.save();mc.translate(mid,mid);mc.rotate(heading);mc.fillStyle='#ffd38a';mc.beginPath();mc.moveTo(0,-10);mc.lineTo(7,8);mc.lineTo(0,4);mc.lineTo(-7,8);mc.closePath();mc.fill();mc.restore();mc.fillStyle='#eef4fa';mc.font='10px Segoe UI';mc.fillText('N',75,12);
+}
+function setCamera(dt){let yawDelta=wrap(heading-camYaw);camYaw+=yawDelta*(1-Math.exp(-dt*8));camCos=Math.cos(camYaw);camSin=Math.sin(camYaw);camX=px-Math.sin(camYaw)*CAM_DIST;camZ=pz-Math.cos(camYaw)*CAM_DIST;camY=lerp(camY,py+5,1-Math.exp(-dt*7));camRoll=lerp(camRoll,-bank*.31,1-Math.exp(-dt*6))}
+function angles(){let a=raw.map((r,i)=>((r-zero[i]+540)%360)-180);if($('swap').checked)a.reverse();if($('invx').checked)a[0]*=-1;if($('invy').checked)a[1]*=-1;return a}
+function reset(){px=0;pz=0;py=12;heading=bank=pitch=camYaw=camRoll=0;camY=17;blocked=false;signalHold=false;setCamera(1);updateHUD()}
+function toast(s){$('toast').textContent=s;toastTimer=1.4}
+function updateHUD(){let h=((heading*180/Math.PI)%360+360)%360,dirs=['N','NE','E','SE','S','SW','W','NW'];$('alt').textContent=Math.round(py)+' m';$('speed').textContent=(blocked||signalHold?'0':CRUISE)+' m/s';$('hdg').textContent=dirs[Math.round(h/45)%8];$('guide').textContent=signalHold?'Signal lost · flight held':blocked?'Building ahead · turn or climb':'Explore any road junction'}
+function step(dt){
+ let a=angles(),kb=(keys.has('arrowright')||keys.has('d')?1:0)-(keys.has('arrowleft')||keys.has('a')?1:0),kp=(keys.has('arrowup')||keys.has('w')?1:0)-(keys.has('arrowdown')||keys.has('s')?1:0),live=connected&&performance.now()-lastPacket<700;
+ let norm=x=>Math.abs(x)<3?0:Math.sign(x)*clamp((Math.abs(x)-3)/30,0,1);
+ let h=kb||(live?norm(a[0]):0),v=kp||(live?norm(a[1]):0);
+ bank=lerp(bank,h,1-Math.exp(-dt*8));pitch=lerp(pitch,v,1-Math.exp(-dt*8));
+ heading=wrap(heading+bank*1.85*dt);
+ let y=clamp(py+pitch*dt*20,3,120),x=px+Math.sin(heading)*CRUISE*dt,z=pz+Math.cos(heading)*CRUISE*dt;
+ if(!hit(px,y,pz))py=y;
+ if(!hit(x,py,z)){px=x;pz=z;blocked=false}else blocked=true;
+ updateHUD()
+}
+function begin(){state='play';$('overlay').classList.add('hidden');$('pause').textContent='Pause'}
+function pause(){if(state==='play'){state='pause';$('headline').textContent='Flight paused';$('desc').textContent='Resume whenever you are ready.';$('start').textContent='Resume flight';$('overlay').classList.remove('hidden');$('pause').textContent='Resume'}else if(state==='pause')begin()}
+function center(){if(connected&&hasZero){zero=[...raw];toast('CONTROLLER CENTERED')}else toast('CONNECT SENSOR FIRST')}
+function frame(t){
+ let dt=clamp((t-prev)/1000,0,.08);prev=t;let fresh=connected&&t-lastPacket<700;
+ if(wantConnection&&connected&&reader&&t-lastActivity>4000){connected=false;serialNotice='USB stream silent · reconnecting';reader.cancel().catch(()=>{})}
+ if(state==='play'&&wantConnection&&hasZero&&!fresh){if(!signalHold)toast('MOTION SIGNAL LOST');signalHold=true}
+ if(signalHold&&fresh&&t-liveSince>200){signalHold=false;toast('MOTION RESTORED')}
+ if(state==='play'&&!signalHold){let n=Math.max(1,Math.ceil(dt/.025));for(let i=0;i<n;i++)step(dt/n)}else updateHUD();
+ setCamera(dt);render();drawMap();
+ if(toastTimer>0){toastTimer-=dt;if(toastTimer<=0)$('toast').textContent=''}
+ let a=angles();$('telemetry').textContent='BANK '+Math.round(fresh?a[0]:bank*32)+'° · PITCH '+Math.round(fresh?a[1]:pitch*32)+'°';
+ if(wantConnection){$('status').className=fresh?'status':'warn';$('status').textContent=fresh?'ESP32'+(bridgePort?' · '+bridgePort:'')+' · Live motion input':serialNotice||'USB connected · waiting for MPU6050'}
+ if(signalHold)$('guide').textContent='Signal lost · flight held';
+ requestAnimationFrame(frame)
+}
+async function refreshPorts(){
+ if(!localBridge||portBusy)return;
+ try{
+  let response=await fetch('/ports',{cache:'no-store'});if(!response.ok)return;
+  let data=await response.json();if(portBusy)return;
+  let select=$('comport'),chosen=data.selection||'AUTO',options=[['AUTO','Auto detect'],...data.ports.map(p=>[p.name,p.name+(p.usb?' · USB':'')])];
+  if(!options.some(p=>p[0]===chosen))options.push([chosen,chosen+' · unavailable']);
+  const signature=JSON.stringify(options);
+  if(select.dataset.ports!==signature){select.replaceChildren(...options.map(([v,label])=>new Option(label,v)));select.dataset.ports=signature;}
+  select.value=chosen;
+ }catch{}
+}
+async function choosePort(){
+ if(!localBridge||portBusy)return;
+ let selection=$('comport').value;portBusy=true;$('comport').disabled=true;
+ connected=false;lastPacket=0;bridgeSeq=-1;bridgePort=null;hasZero=false;serialNotice='Switching USB port';
+ try{
+  let r=await fetch('/port?name='+encodeURIComponent(selection),{method:'POST'});if(!r.ok)throw Error('Port change failed');
+  if(!wantConnection)await bridgeConnect();
+ }catch(e){serialNotice=e.message;}
+ finally{portBusy=false;$('comport').disabled=false;$('comport').blur();refreshPorts();}
+}
+async function bridgePoll(token){
+ while(wantConnection&&token===bridgeToken){
+  try{
+   let response=await fetch('/sensor',{cache:'no-store'});if(!response.ok)throw Error('HTTP '+response.status);
+   let packet=await response.json();if(!packet.bridge)throw Error('Local bridge not found');
+   if(token!==bridgeToken||!wantConnection)return;
+   if(bridgePort!==packet.port){bridgePort=packet.port||null;lastPacket=0;bridgeSeq=-1;hasZero=false;}
+   connected=!!packet.connected;lastActivity=performance.now();serialNotice=packet.message||'Waiting for MPU6050';
+   if(connected&&packet.age_ms!==null&&packet.age_ms<700&&Number.isFinite(packet.roll)&&Number.isFinite(packet.pitch)&&packet.seq!==bridgeSeq){
+    let now=performance.now();if(now-lastPacket>700)liveSince=now;bridgeSeq=packet.seq;raw=[packet.roll,packet.pitch];lastPacket=now;everLive=true;serialNotice='';
+    if(!hasZero){zero=[...raw];hasZero=true;toast('MOTION CONTROLLER READY')}
+   }
+  }catch(e){connected=false;serialNotice='Local USB bridge unavailable; run Start Skyline Flight.bat';}
+  await new Promise(r=>setTimeout(r,40));
+ }
+}
+async function bridgeConnect(){
+ if(wantConnection)return;wantConnection=true;hasZero=false;everLive=false;lastPacket=0;bridgeSeq=-1;serialNotice='Opening local USB bridge…';$('connect').textContent='Disconnect';let token=++bridgeToken;
+ try{await fetch('/connect',{method:'POST'});}catch(e){serialNotice='Local USB bridge unavailable'}
+ if(wantConnection&&token===bridgeToken)bridgePoll(token)
+}
+async function bridgeDisconnect(){
+ wantConnection=false;connected=false;signalHold=false;hasZero=false;bridgeToken++;serialNotice='';$('status').className='status';$('status').textContent='Keyboard ready · USB bridge offline';$('connect').textContent='Connect ESP32';
+ try{await fetch('/disconnect',{method:'POST'})}catch{}
+}
+function serialError(e){let msg=e&&e.message?e.message:String(e);return 'USB: '+msg+' · Close other game tabs or Serial Monitor.'}
+async function connect(){
+ if(wantConnection){await disconnect();return}if(localBridge){await bridgeConnect();return}if(connecting)return;
+ if(!navigator.serial){$('status').className='warn';$('status').textContent='Web Serial unavailable · open local HTML in Chrome or Edge';return}
+ try{selectedPort=await navigator.serial.requestPort();wantConnection=true;everLive=false;hasZero=false;lastPacket=0;serialNotice='Opening ESP32 at 115200 baud…';$('connect').textContent='Disconnect';await openSerial(selectedPort)}
+ catch(e){wantConnection=false;$('status').className='warn';$('status').textContent=e.name==='NotFoundError'?'Port not selected':serialError(e);$('connect').textContent='Connect ESP32'}
+}
+async function openSerial(device){if(connecting||!wantConnection)return;connecting=true;port=device;let opened=false;
+ try{
+  await port.open({baudRate:115200});opened=true;connected=true;lastActivity=performance.now();serialNotice='USB connected · waiting for MPU6050';
+  const decoder=new TextDecoder();let buf='';reader=port.readable.getReader();
+  while(connected&&wantConnection){
+   let {value,done}=await reader.read();if(done)break;lastActivity=performance.now();buf+=decoder.decode(value,{stream:true});
+   let rows=buf.split(/\r?\n/);buf=rows.pop();if(buf.length>4096)buf='';
+   for(let line of rows){line=line.trim();if(/^(ERROR|STATUS|CALIBRATING|READY):/.test(line)){serialNotice=line.replace(/^[^:]+:\s*/,'');continue}
+    let p=line.split(',');if(p.length!==2||!p.every(x=>x.trim()!==''&&Number.isFinite(Number(x))&&Math.abs(Number(x))<=180))continue;
+    let now=performance.now();if(now-lastPacket>700)liveSince=now;raw=p.map(Number);lastPacket=now;serialNotice='';everLive=true;
+    if(!hasZero){zero=[...raw];hasZero=true;toast('MOTION CONTROLLER READY')}
+   }
+  }
+ }catch(e){serialNotice=serialError(e);if(!opened&&!everLive)wantConnection=false}
+ finally{connected=false;if(reader){try{reader.releaseLock()}catch{}reader=null}if(port){try{await port.close()}catch{}port=null}connecting=false;
+  if(wantConnection){clearTimeout(reconnectTimer);reconnectTimer=setTimeout(()=>openSerial(selectedPort),1200)}
+  else{$('connect').textContent='Connect ESP32';$('status').className='warn';if(serialNotice)$('status').textContent=serialNotice}
+ }
+}
+async function disconnect(){if(localBridge){await bridgeDisconnect();return}wantConnection=false;connected=false;signalHold=false;hasZero=false;serialNotice='';clearTimeout(reconnectTimer);if(reader){try{await reader.cancel()}catch{}}$('status').className='status';$('status').textContent='Keyboard ready · ESP32 offline';$('connect').textContent='Connect ESP32'}
+$('connect').onclick=connect;$('cal').onclick=center;$('pause').onclick=pause;$('reset').onclick=()=>{reset();toast('POSITION RESET')};$('start').onclick=begin;$('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
+addEventListener('keydown',e=>{let k=e.key.toLowerCase();if(['arrowup','arrowdown','arrowleft','arrowright',' ','w','a','s','d'].includes(k))e.preventDefault();keys.add(k);if(e.repeat)return;if(k==='c')center();if(k==='r')reset();if(k===' '){if(state==='menu'||state==='pause')begin();else pause()}});addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));addEventListener('blur',()=>keys.clear());
+reset();requestAnimationFrame(frame);if(localBridge){$("portrow").hidden=false;$("comport").onchange=choosePort;$("scanports").onclick=refreshPorts;refreshPorts();setInterval(refreshPorts,2000);bridgeConnect();}
+</script></html>
